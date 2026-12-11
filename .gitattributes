@@ -1,16 +1,15 @@
+* text=auto
 *.sh text eol=lf
 *.ps1 text eol=crlf
-macos-pwnbox.zsh.example text eol=lf
-bin/pwnbox text eol=lf
-bin/pwnbox-metrics text eol=lf
-bin/pwnbox-diagnostics text eol=lf
+*.py text eol=lf
+*.js text eol=lf
 *.html text eol=lf
 *.css text eol=lf
-*.js text eol=lf
-setup/pwnbox-kali-control text eol=lf
-setup/pwnbox-kali-vm-control text eol=lf
-*.conf.example text eol=lf
+*.svg text eol=lf
 *.md text eol=lf
-*.py text eol=lf
+*.example text eol=lf
+bin/pwnbox text eol=lf
+setup/pwnbox-linux-control text eol=lf
 .gitattributes text eol=lf
 .gitignore text eol=lf
+web/static/vendor/* -text linguist-vendored

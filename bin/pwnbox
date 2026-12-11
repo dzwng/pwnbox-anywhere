@@ -1,161 +1,144 @@
 #!/usr/bin/env bash
-# Run on the Debian controller. The Mac wrapper delegates control commands here.
+# Pwnbox controller. Runs on the always-on ThinkPad, next to the PCs on the LAN.
 set -Eeuo pipefail
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-for module in common config detect wol windows kali firmware vmware; do
+for module in common config detect wol power; do
     source "$ROOT/lib/$module.sh"
 done
 
 usage() {
-    cat <<'EOF'
-Usage: pwnbox [--config FILE] status|wake|windows|ubuntu|kali|off|doctor
-       pwnbox [--config FILE] bootnext-{windows,ubuntu,kali}|reboot-{windows,ubuntu,kali}
-       pwnbox [--config FILE] vm-status|vm-doctor|vm-start|vm-stop
-       pwnbox help
-Control runs on the ThinkPad. Use the Mac wrapper for direct interactive SSH.
-Exit codes: 0 success, 2 config/usage, 3 unknown/unreachable, 4 timeout,
-            5 remote action failed, 6 another operation is running.
-EOF
+    cat <<'USAGE'
+Usage: pwnbox status                     what both PCs are doing
+       pwnbox main windows|ubuntu|off    main PC: boot or switch to an OS, or shut down
+       pwnbox kali on|off                Kali PC: wake or shut down
+       pwnbox doctor                     check config, LAN and every SSH endpoint
+Exit codes: 0 ok, 2 usage/config, 3 state unknown, 4 timeout,
+            5 the PC refused the command, 6 that PC is busy with another operation.
+USAGE
 }
 
-if [[ ${1-} == --config ]]; then
-    [[ $# -ge 2 ]] || fail 2 'Missing config filename.'
-    PWNBOX_CONFIG=$2; shift 2
-fi
-COMMAND=${1:-help}
-[[ $# -le 1 ]] || fail 2 'Too many arguments.'
-case "$COMMAND" in help|-h|--help) usage; exit 0;; esac
-case "$COMMAND" in status|status-web|wake|windows|ubuntu|kali|off|doctor|bootnext-windows|bootnext-ubuntu|bootnext-kali|reboot-windows|reboot-ubuntu|reboot-kali|vm-status|vm-doctor|vm-start|vm-stop) :;; *) fail 2 "Unknown command: $COMMAND";; esac
-load_config
-case "${COMMAND##*-}" in
-    kali|ubuntu) [[ ${COMMAND##*-} == "$LINUX_OS" ]] || fail 2 "The configured Linux boot target is $LINUX_OS.";;
-esac
-init_state
-if [[ $COMMAND == vm-* ]]; then
-    load_vm_config
-    if [[ $COMMAND == vm-status || $COMMAND == vm-doctor ]]; then
-        STATE=UNKNOWN
-        if $VM_ENABLED; then detect_state; fi
-        vm_status
-        printf '%s\n' "$VM_STATE"
-        if [[ $VM_STATE == UNKNOWN || $VM_STATE == GUEST_UNREACHABLE ]]; then
-            log "VMware $VM_STATE. Check the Windows inventory/task and guest SSH with pwnbox vm-doctor."
-        fi
-        if [[ $COMMAND == vm-doctor ]]; then
-            printf 'VM profile: %s\nDesktop: %s\n' "$VM_CONFIG" "$STATE"
-            if $VM_ENABLED; then
-                printf 'Guest: %s@%s:%s (host key alias pwnbox-control-kali-vm)\n' "$VM_USER" "$VM_HOST" "$VM_SSH_PORT"
-                if [[ $STATE == WINDOWS ]]; then
-                    for diagnostic in vmware.err probe-vm.err; do
-                        [[ ! -f $STATE_DIR/$diagnostic ]] || cat "$STATE_DIR/$diagnostic" >&2
-                    done
+# start OS: make the selected machine run that OS, waking and switching as needed.
+start() {
+    local target=$1
+    if [[ $STATE == "$target" ]]; then log "$target is already running."; return 0; fi
+    if ! is_running; then
+        begin_transition "$WAKE_TIMEOUT"
+        send_wol
+        log "Waiting for the PC to boot (up to ${WAKE_TIMEOUT}s)..."
+        wait_ready ANY "$WAKE_TIMEOUT" true
+    fi
+    if [[ $STATE != "$target" ]]; then
+        begin_transition "$BOOT_TIMEOUT"
+        switch_os "$STATE" "$target"
+        log "Waiting for $target (up to ${BOOT_TIMEOUT}s)..."
+        wait_ready "$target" "$BOOT_TIMEOUT"
+    fi
+    if [[ $MACHINE == main ]]; then
+        local rc=0
+        windows_boots_first || rc=$?
+        (( rc != 1 )) || log 'WARNING: Windows is no longer first in the firmware boot order, so Wake-on-LAN will land in Ubuntu. See "Boot order" in docs/setup.md.'
+    fi
+    log "$target is ready."
+}
+
+power_off() {
+    if [[ $STATE == OFF ]]; then log 'Already off.'; return 0; fi
+    is_running || fail 3 "The $MACHINE PC is $STATE, not a verified running OS; shutdown not sent."
+    lan_healthy || fail 3 'LAN_HEALTH_HOST does not answer ping, so a shutdown could not be verified; not sent.'
+    begin_transition "$SHUTDOWN_TIMEOUT"
+    shutdown_os "$STATE"
+    wait_off
+}
+
+doctor() {
+    local machine os host user port rc
+    printf 'Config   %s\n' "$PWNBOX_CONFIG"
+    if lan_healthy; then printf 'LAN      %s answers ping\n' "$LAN_HEALTH_HOST"
+    else printf 'LAN      %s does NOT answer ping (power-off cannot be detected)\n' "$LAN_HEALTH_HOST"; fi
+    for machine in main kali; do
+        select_machine "$machine"
+        detect_state 2>/dev/null
+        printf '\n%s PC: %s   (wake MAC %s)\n' "${machine^}" "$STATE" "$MACHINE_MAC"
+        for os in "${MACHINE_OSES[@]}"; do
+            host=${os}_HOST user=${os}_USER port=${os}_SSH_PORT
+            if [[ $STATE == "$os" ]]; then
+                printf '  %-8s %s@%s:%s  verified over SSH\n' "$os" "${!user}" "${!host}" "${!port}"
+            else
+                printf '  %-8s %s@%s:%s  no answer\n' "$os" "${!user}" "${!host}" "${!port}"
+                # An error is only interesting when this OS could be the one running.
+                if ! is_running && [[ $STATE != OFF && -s $STATE_DIR/probe-${os,,}.err ]]; then
+                    tail -n 2 "$STATE_DIR/probe-${os,,}.err" | sed 's/^/           /'
                 fi
             fi
+        done
+        if [[ $machine == main ]] && is_running; then
+            rc=0; windows_boots_first || rc=$?
+            case $rc in
+                0) printf '  Boot order: Windows first (Wake-on-LAN boots Windows)\n';;
+                1) printf '  Boot order: Windows is NOT first; Wake-on-LAN will boot Ubuntu. See docs/setup.md.\n';;
+                *) printf '  Boot order: could not be read from %s\n' "$STATE";;
+            esac
         fi
-        [[ $VM_STATE != UNKNOWN && $VM_STATE != GUEST_UNREACHABLE ]] || exit 3
-        exit 0
-    fi
-    $VM_ENABLED || fail 2 'VMware profile is disabled/missing; see docs/vmware.md.'
-fi
-if [[ $COMMAND == status || $COMMAND == status-web ]]; then
-    detect_state
-    if [[ $COMMAND == status-web ]]; then
-        printf '%s %s\n' "$STATE" "$LINUX_OS"
+    done
+}
+
+# Read-only metrics for the dashboard, over a short-lived dedicated SSH socket.
+metrics() {
+    local os=$1 mode=$2 socket=$STATE_DIR/metrics-${1,,}.sock
+    local reuse=(-o ControlMaster=auto -o ControlPersist=15s -o "ControlPath=$socket")
+    if [[ $os == WINDOWS ]]; then
+        local read_disk=\$false
+        [[ $mode != disk ]] || read_disk=\$true
+        # Comments and indentation are dropped to stay inside the command-line limit.
+        windows_ps "\$PwnboxReadDisk=$read_disk; $(sed -e 's/\r$//' -e 's/^[[:space:]]*//' -e '/^#/d' -e '/^$/d' "$ROOT/web/windows-metrics.ps1")" "${reuse[@]}"
     else
-        printf '%s\n' "$STATE"
+        [[ $mode == disk ]] && mode=metrics || mode=metrics-fast
+        ssh_control "$os" "$mode" "${reuse[@]}"
     fi
+}
+
+case "${1:-help}:${2-}:${3-}" in
+    help::|-h::|--help::) usage; exit 0;;
+    status::|doctor::) ;;
+    main:windows:|main:ubuntu:|main:off:|kali:on:|kali:off:) ;;
+    # Used by the dashboard only: one PC's state, and read-only metrics OS fast|disk.
+    main:status:|kali:status:) ;;
+    metrics:WINDOWS:fast|metrics:WINDOWS:disk|metrics:UBUNTU:fast|metrics:UBUNTU:disk|metrics:KALI:fast|metrics:KALI:disk) ;;
+    *) usage >&2; exit 2;;
+esac
+[[ $# -le 3 ]] || { usage >&2; exit 2; }
+load_config
+init_state
+
+case $1 in
+    status)
+        for machine in main kali; do
+            select_machine "$machine"
+            detect_state
+            printf '%s %s\n' "$machine" "$STATE"
+        done
+        exit 0;;
+    doctor) doctor; exit 0;;
+    metrics) metrics "$2" "$3"; exit;;
+esac
+
+select_machine "$1"
+if [[ $2 == status ]]; then
+    detect_state
+    printf '%s\n' "$STATE"
     [[ $STATE != UNKNOWN ]] || exit 3
     exit 0
 fi
-if [[ $COMMAND == doctor ]]; then
-    printf 'Config: %s\n' "$PWNBOX_CONFIG"
-    printf 'Windows: %s@%s:%s (host key alias pwnbox-control-windows)\n' "$WINDOWS_USER" "$WINDOWS_HOST" "$WINDOWS_SSH_PORT"
-    printf '%s: %s@%s:%s (host key alias pwnbox-control-%s)\n' "$LINUX_STATE" "$KALI_USER" "$KALI_HOST" "$KALI_SSH_PORT" "$LINUX_OS"
-    detect_state
-    printf 'Desktop: %s\n' "$STATE"
-    if [[ $STATE == UNKNOWN ]]; then
-        log 'Run the SSH tests in docs/ssh.md; inspect state-dir/probe-*.err.'
-        exit 3
-    fi
-    exit 0
-fi
+
+# One operation per machine; the two PCs can be operated at the same time.
 command -v flock >/dev/null || fail 2 'Install util-linux (flock).'
-exec 9>"$STATE_DIR/operation.lock"
-flock -n 9 || fail 6 'Another pwnbox operation is running.'
-trap 'operation_exit "$?"' EXIT
+exec 9>"$STATE_DIR/$MACHINE.lock"
+flock -n 9 || fail 6 "Another operation is still running on the $MACHINE PC."
+trap end_transition EXIT
 detect_state
-log "Desktop: $STATE"
-if [[ $STATE == TRANSITIONING ]]; then
-    case "$CACHED_TARGET:$COMMAND" in
-        WAKE:wake|WAKE:windows|WAKE:"$LINUX_OS"|WAKE:vm-start)
-            # The operation lock is ours. An interrupted wake can be retried
-            # since it only sent magic packets and did not request a reboot.
-            log 'Retrying an interrupted Wake-on-LAN operation.'
-            ;;
-        *)
-            log 'Waiting for the previous transition to settle...'
-            wait_ready ANY "$BOOT_TIMEOUT"
-            ;;
-    esac
-fi
-case "$COMMAND" in
-    bootnext-*|reboot-*)
-        [[ $STATE == WINDOWS || $STATE == "$LINUX_STATE" ]] || fail 3 'Cannot identify a running OS; refusing BootNext/reboot.'
-        if [[ $COMMAND == reboot-* && $STATE == WINDOWS ]]; then vm_guard_host; fi
-        TARGET=${COMMAND#*-}; TARGET=${TARGET^^}
-        firmware_snapshot "$STATE" "before $COMMAND" || fail 5 'Cannot audit BootOrder before boot control; no firmware or power action sent.'
-        if [[ $COMMAND == bootnext-* ]]; then
-            if [[ $STATE == WINDOWS ]]; then windows_bootnext "$TARGET"; else linux_bootnext "$TARGET"; fi
-            $ACTION_ACK || fail 5 'BootNext was not acknowledged; inspect firmware before retrying.'
-            log "BootNext set to $TARGET; desktop stays in $STATE."
-        else
-            PREVIOUS=$STATE
-            begin_transition "$TARGET" "$BOOT_TIMEOUT"
-            if [[ $STATE == WINDOWS ]]; then windows_reboot "$TARGET"; else linux_reboot "$TARGET"; fi
-            wait_reboot "$TARGET" "$PREVIOUS"
-        fi
-        firmware_verify "after $COMMAND"
-        ;;
-    wake)
-        if [[ $STATE == WINDOWS || $STATE == "$LINUX_STATE" ]]; then firmware_verify 'wake (already running)'; log "$STATE already ready."; exit 0; fi
-        begin_transition WAKE "$WAKE_TIMEOUT"
-        send_wol
-        wait_ready ANY "$WAKE_TIMEOUT" true
-        firmware_verify 'after wake'
-        ;;
-    windows|"$LINUX_OS"|vm-start)
-        TARGET=${COMMAND^^}
-        [[ $COMMAND != vm-start ]] || TARGET=WINDOWS
-        if [[ $STATE == "$TARGET" ]]; then
-            firmware_verify "$COMMAND (already running)"
-            if [[ $COMMAND == vm-start ]]; then vm_start; else log "$TARGET already ready."; fi
-            exit 0
-        fi
-        if [[ $STATE != WINDOWS && $STATE != "$LINUX_STATE" ]]; then
-            log 'OS unavailable; sending WoL and verifying the OS before any action.'
-            begin_transition WAKE "$WAKE_TIMEOUT"
-            send_wol
-            wait_ready ANY "$WAKE_TIMEOUT" true
-        fi
-        if [[ $STATE != "$TARGET" ]]; then
-            if [[ $STATE == WINDOWS ]]; then vm_guard_host; fi
-            firmware_snapshot "$STATE" "before switching to $TARGET" || fail 5 'Cannot audit BootOrder before OS switch; no firmware or reboot action sent.'
-            begin_transition "$TARGET" "$BOOT_TIMEOUT"
-            if [[ $STATE == WINDOWS ]]; then windows_linux; else linux_windows; fi
-            wait_ready "$TARGET" "$BOOT_TIMEOUT"
-        fi
-        firmware_verify "after start $TARGET"
-        log "$TARGET ready: $(host_for "$TARGET")"
-        if [[ $COMMAND == vm-start ]]; then vm_start; fi
-        ;;
-    vm-stop) vm_stop;;
-    off)
-        if [[ $STATE == OFF ]]; then log 'Already OFF (inferred from recent shutdown).'; exit 0; fi
-        [[ $STATE == WINDOWS || $STATE == "$LINUX_STATE" ]] || fail 3 'Cannot identify OS; refusing shutdown.'
-        if [[ $STATE == WINDOWS ]]; then vm_guard_host; fi
-        lan_healthy || fail 3 'LAN_HEALTH_HOST must answer ping before shutdown can be verified.'
-        begin_transition OFF "$SHUTDOWN_TIMEOUT"
-        if [[ $STATE == WINDOWS ]]; then windows_off; else linux_off; fi
-        wait_off
-        ;;
+log "${MACHINE^} PC is $STATE."
+case $2 in
+    off) power_off;;
+    on) start KALI;;
+    *) start "${2^^}";;
 esac

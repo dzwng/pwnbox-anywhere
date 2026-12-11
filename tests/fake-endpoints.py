@@ -1,4 +1,4 @@
-"""Stateful SSH/WoL/liveness fixtures. Never connect to a real host."""
+"""Two simulated PCs behind fake ssh, ping and python3 commands. Never touches a real host."""
 import base64
 import os
 from pathlib import Path
@@ -7,147 +7,133 @@ import time
 
 root = Path(os.environ['MOCK_DIR'])
 tool, *args = sys.argv[1:]
-state_file = root / 'desktop'
-state = state_file.read_text().strip()
-log = root / 'actions'
-order_file = root / 'boot-order'
-order = order_file.read_text().strip().split(',')
-linux = os.environ.get('MOCK_LINUX_OS', 'KALI')
+LAN = '192.0.2.1'
+GUID = '{00000000-0000-0000-0000-000000000000}'
+MACHINES = {
+    'main': dict(mac='02:00:00:00:00:20', host='192.0.2.20', oses=('WINDOWS', 'UBUNTU'), boots='WINDOWS'),
+    'kali': dict(mac='02:00:00:00:00:30', host='192.0.2.30', oses=('KALI',), boots='KALI'),
+}
 
-def firmware(os_name):
-    if os.environ.get('MOCK_FIRMWARE_UNAVAILABLE'):
-        sys.exit(5)
-    ids = {'WINDOWS': '{bootmgr}', linux: '{00000000-0000-0000-0000-000000000000}'} if os_name == 'WINDOWS' else {'WINDOWS': '0000', linux: '0002'}
-    print('PWNBOX_BOOT_ORDER=' + ','.join(ids[name] for name in order))
-    print('PWNBOX_WINDOWS_FIRST=' + str(order[0] == 'WINDOWS').lower())
+
+def flag(name):
+    return bool(os.environ.get('MOCK_' + name))
+
+
+def state(machine):
+    return (root / machine).read_text().strip()
+
+
+def set_state(machine, value):
+    (root / machine).write_text(value)
+
 
 def record(action):
-    with log.open('a', newline='\n') as stream:
+    with (root / 'actions').open('a', newline='\n') as stream:
         stream.write(action + '\n')
 
-def transition(target):
-    state_file.write_text('TRANSITION:' + target)
 
-if tool == 'python3' and args and args[0] == '-c':
-    # Execute only the local UTF-16LE encoding utility, never remote instructions.
+def alive(machine):
+    """Does the PC answer ping/TCP? ALIVE is a PC that is on without working SSH."""
+    return state(machine) in MACHINES[machine]['oses'] + ('ALIVE', 'BOTH')
+
+
+def by(key, value):
+    return next(name for name, spec in MACHINES.items() if spec[key] == value)
+
+
+def windows_first():
+    if flag('FIRMWARE_UNAVAILABLE'):
+        sys.exit(5)
+    order = (root / 'boot-order').read_text().strip().split(',')
+    print('PWNBOX_WINDOWS_FIRST=' + str(order[0] == 'WINDOWS').lower())
+
+
+if tool == 'python3' and args[0] == '-c':
+    # The controller's local UTF-16LE encoder; nothing remote is executed.
     print(base64.b64encode(sys.stdin.read().encode('utf-16le')).decode())
     sys.exit(0)
 
 if tool == 'python3':
-    if ':' in args[1]:
-        record('wake')
-        if state == 'OFF' and not os.environ.get('MOCK_WOL_FAIL'):
-            transition('WINDOWS')
+    if ':' in args[1]:  # Wake-on-LAN: python3 - MAC BROADCAST PORT LAN_HOST
+        machine = by('mac', args[1])
+        record('wake-' + machine)
+        if state(machine) == 'OFF' and not flag('WOL_FAIL'):
+            set_state(machine, 'TRANSITION:' + MACHINES[machine]['boots'])
         sys.exit(0)
-    sys.exit(0 if state in ('WINDOWS', linux, 'ALIVE') else 1)
+    sys.exit(0 if alive(by('host', args[1])) else 1)  # TCP liveness: python3 - HOST PORT
 
 if tool == 'ping':
     host = args[-1]
-    if host == '192.0.2.1':
-        sys.exit(1 if os.environ.get('MOCK_LAN_DOWN') else 0)
-    sys.exit(0 if state in ('WINDOWS', linux, 'ALIVE') else 1)
+    if host == LAN:
+        sys.exit(1 if flag('LAN_DOWN') else 0)
+    sys.exit(0 if alive(by('host', host)) else 1)
 
 assert tool == 'ssh'
-command = args[-1]
-vm_file = root / 'vm'
-if 'HostKeyAlias=pwnbox-control-kali-vm' in args:
-    if state != 'WINDOWS' or not vm_file.exists() or vm_file.read_text() != 'RUNNING' or os.environ.get('MOCK_VM_SSH_FAIL'):
-        sys.exit(255)
-    if command == 'status':
-        print('PWNBOX_KALI' if os.environ.get('MOCK_VM_WRONG_MARKER') else 'PWNBOX_KALI_VM')
-    elif command == 'off':
-        record('vm->off')
-        if not os.environ.get('MOCK_VM_STAYS_ON'):
-            vm_file.write_text('STOPPED')
-        print('PWNBOX_ACCEPTED')
-    else:
-        raise AssertionError('Unexpected VM guest command')
-    sys.exit(0)
-os_name = next(name for name in ('WINDOWS', linux) if f'HostKeyAlias=pwnbox-control-{name.lower()}' in args)
-if os.environ.get('MOCK_TRACE'):
-    with (root / 'trace').open('a') as stream:
-        stream.write(f'{os_name} state={state} bytes={len(command)}\n')
-if state.startswith('TRANSITION:'):
-    state_file.write_text(state.split(':', 1)[1])
-    if os.environ.get('MOCK_ORDER_CHANGE_ON_BOOT'):
-        order_file.write_text(f'{linux},WINDOWS')
-    sys.exit(255)  # At least one unreachable observation during a reboot.
-if os.environ.get('MOCK_HUNG'):
+command, host = args[-1], args[-2]
+os_name = next(name for name in ('WINDOWS', 'UBUNTU', 'KALI') if f'HostKeyAlias=pwnbox-control-{name.lower()}' in args)
+machine = next(name for name, spec in MACHINES.items() if os_name in spec['oses'])
+# The controller must never fall back to the user's own SSH setup or a wrong address.
+assert host == MACHINES[machine]['host'], f'{os_name} was addressed at {host}'
+assert args[:2] == ['-F', '/dev/null']
+for option in ('BatchMode=yes', 'IdentitiesOnly=yes', 'StrictHostKeyChecking=yes'):
+    assert option in args, option
+current = state(machine)
+if current.startswith('TRANSITION:'):
+    set_state(machine, current.split(':', 1)[1])
+    if flag('ORDER_CHANGE_ON_BOOT'):
+        (root / 'boot-order').write_text('UBUNTU,WINDOWS')
+    sys.exit(255)  # At least one unreachable observation while it boots.
+if flag('HUNG'):
     time.sleep(10)
-if state != os_name and state != 'BOTH':
+if current != os_name and current != 'BOTH':
     sys.exit(255)
+
 if os_name == 'WINDOWS':
     command = base64.b64decode(command.split()[-1]).decode('utf-16le')
-    if 'windows-vmware-control.ps1' in command:
-        if os.environ.get('MOCK_VM_INVENTORY_FAIL'):
-            sys.exit(5)
-        if "'start'" in command:
-            record('vm->start')
-            if not os.environ.get('MOCK_VM_NO_START'):
-                vm_file.write_text('RUNNING')
-            print('PWNBOX_ACCEPTED')
-        else:
-            assert "'status'" in command
-            print('PWNBOX_VM_RUNNING' if vm_file.read_text() == 'RUNNING' else 'PWNBOX_VM_STOPPED')
-        sys.exit(0)
     if "Write-Output 'PWNBOX_WINDOWS'" in command:
         print('PWNBOX_WINDOWS')
         sys.exit(0)
-    if 'Get-PwnboxBootOrder' in command and 'bootsequence ' not in command:
-        assert '/set' not in command and 'shutdown.exe' not in command
-        firmware('WINDOWS')
+    if 'PWNBOX_WINDOWS_FIRST=' in command:
+        assert '/set' not in command and 'shutdown.exe' not in command, 'the boot order check must be read-only'
+        windows_first()
         sys.exit(0)
-    # Check safety properties of the generated command, not only its outcome.
-    assert '/f' not in command
+    assert '/f' not in command, 'never force-close applications'
     if 'bcdedit' in command:
-        target = 'WINDOWS' if "bootsequence '{bootmgr}'" in command else linux
-        assert "'{fwbootmgr}' bootsequence " in command
-        if target == linux:
-            assert "bootsequence '{00000000-0000-0000-0000-000000000000}'" in command
-        reboot = 'shutdown.exe' in command
-        if reboot:
-            assert '/r /t 0' in command
-            assert command.index('if ($LASTEXITCODE -ne 0)') < command.index('shutdown.exe')
-        record('windows->' + target.lower() if reboot else 'windows->bootnext-' + target.lower())
-        assert 'PWNBOX_BOOT_ORDER_BEFORE' in command and 'PWNBOX_BOOT_ORDER_AFTER_SET' in command
-        if reboot:
-            assert command.index('if ($before -ne $after)') < command.index('shutdown.exe')
-        print('PWNBOX_BOOT_ORDER_BEFORE=' + ','.join(order))
-        if os.environ.get('MOCK_ORDER_CHANGE_ON_SET'):
-            order_file.write_text(f'{linux},WINDOWS')
-            print(f'PWNBOX_BOOT_ORDER_AFTER_SET={linux},WINDOWS')
+        # Safety properties of the generated command, not only its outcome.
+        assert f"/set '{{fwbootmgr}}' bootsequence '{GUID}'" in command
+        assert '/r /t 0' in command
+        guard = command.index('if ($before -ne (Get-PwnboxBootOrder))')
+        assert command.index('bootsequence') < guard < command.index('shutdown.exe')
+        record('windows->ubuntu')
+        if flag('ORDER_CHANGE_ON_SET'):
+            print('Firmware BootOrder changed while setting the one-time boot target; reboot cancelled.', file=sys.stderr)
             sys.exit(5)
-        if os.environ.get('MOCK_ACTION_FAIL'):
+        if flag('ACTION_FAIL'):
             print('bcdedit failed', file=sys.stderr)
             sys.exit(5)
-        if reboot and not os.environ.get('MOCK_NO_REBOOT'):
-            transition(target)
+        if not flag('NO_REBOOT'):
+            set_state(machine, 'TRANSITION:UBUNTU')
     else:
         assert '/s /t 0' in command
         record('windows->off')
-        state_file.write_text('OFF')
+        if flag('ACTION_FAIL'):
+            sys.exit(5)
+        set_state(machine, 'OFF')
 else:
     if command == 'status':
-        print('PWNBOX_' + os.environ.get('MOCK_LINUX_MARKER', linux))
+        print('PWNBOX_' + os.environ.get('MOCK_MARKER', os_name))
         sys.exit(0)
+    allowed = ('off', 'windows', 'firmware') if os_name == 'UBUNTU' else ('off',)
+    assert command in allowed, f'{os_name} received {command}'
     if command == 'firmware':
-        firmware(linux)
+        windows_first()
         sys.exit(0)
-    assert command in ('windows', 'off', 'bootnext-windows', f'bootnext-{linux.lower()}', 'reboot-windows', f'reboot-{linux.lower()}')
-    record(linux.lower() + '->' + command)
-    if os.environ.get('MOCK_ACTION_FAIL'):
+    record(f'{os_name.lower()}->{command}')
+    if flag('ACTION_FAIL'):
         sys.exit(5)
-    if command.startswith('bootnext-'):
-        pass
-    elif command.startswith('reboot-'):
-        if not os.environ.get('MOCK_NO_REBOOT'):
-            transition(command.split('-')[1].upper())
-    elif command == 'windows':
-        transition('WINDOWS')
-    else:
-        state_file.write_text('OFF')
-if os.environ.get('MOCK_DISCONNECT'):
+    set_state(machine, 'TRANSITION:WINDOWS' if command == 'windows' else 'OFF')
+if flag('DISCONNECT'):
     sys.exit(255)
-if os.environ.get('MOCK_NO_ACK'):
+if flag('NO_ACK'):
     sys.exit(0)
 print('PWNBOX_ACCEPTED')

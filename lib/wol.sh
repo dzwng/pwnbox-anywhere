@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
+# Broadcast a magic packet for the selected machine on the controller's LAN.
 send_wol() {
-    timeout --kill-after=1 5 python3 - "$DESKTOP_MAC" "$WOL_BROADCAST" "$WOL_PORT" "$LAN_HEALTH_HOST" <<'PY' || fail 5 'Wake-on-LAN send failed. Check the ThinkPad LAN route and WOL_BROADCAST.'
+    timeout --kill-after=1 5 python3 - "$MACHINE_MAC" "$WOL_BROADCAST" "$WOL_PORT" "$LAN_HEALTH_HOST" <<'PY' || fail 5 'Wake-on-LAN send failed. Check the controller LAN route and WOL_BROADCAST.'
 import json
 import socket
 import subprocess

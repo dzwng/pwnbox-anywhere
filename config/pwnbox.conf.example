@@ -1,34 +1,43 @@
-# Copy to ~/.config/pwnbox/pwnbox.conf on the ThinkPad, chmod 600.
-# Literal KEY=value only: no quotes, expansions, inline comments or shell code.
-# 192.0.2.0/24 is a documentation network; replace with your actual LAN values.
-DESKTOP_MAC=AA:BB:CC:DD:EE:FF
-# Controller automation uses LAN; Mac interactive endpoints use Tailscale separately.
+# Controller config. On the ThinkPad: ~/.config/pwnbox/pwnbox.conf (chmod 600).
+# Literal KEY=value only: no quotes, no spaces around "=", no inline comments.
+# 192.0.2.x addresses and the MACs below are placeholders; use your own values.
+
+# --- Main PC: Windows 11 + Ubuntu dual boot (Windows first in firmware) -------
+# MAC of the wired network card that receives Wake-on-LAN.
+MAIN_MAC=AA:BB:CC:DD:EE:01
 WINDOWS_HOST=192.0.2.20
-# Bare-metal Linux profile. KALI_* keys below configure this OS for compatibility.
-LINUX_OS=kali
-KALI_HOST=192.0.2.20
 WINDOWS_USER=your_windows_user
+UBUNTU_HOST=192.0.2.20
+UBUNTU_USER=your_ubuntu_user
+# Identifier of the Ubuntu entry in "bcdedit /enum firmware" (Windows, as admin).
+UBUNTU_BCD_GUID={00000000-0000-0000-0000-000000000000}
+
+# --- Kali PC: single OS --------------------------------------------------------
+KALI_MAC=AA:BB:CC:DD:EE:02
+KALI_HOST=192.0.2.30
 KALI_USER=your_kali_user
-WINDOWS_SSH_PORT=22
-KALI_SSH_PORT=22
-WINDOWS_BOOT_ID=0000
-KALI_BOOT_ID=0002
-KALI_WINDOWS_BCD_GUID={00000000-0000-0000-0000-000000000000}
-WINDOWS_IDENTITY_FILE=~/.ssh/pwnbox_control_windows
-KALI_IDENTITY_FILE=~/.ssh/pwnbox_control_kali
-KNOWN_HOSTS_FILE=~/.ssh/pwnbox_control_known_hosts
-# Use the IPv4 broadcast on the desktop LAN, or derive it from the on-link gateway below.
-WOL_BROADCAST=auto
-WOL_PORT=9
-# A LAN gateway known to answer ping. Required to infer OFF after shutdown.
+
+# --- LAN -----------------------------------------------------------------------
+# Your router. A PC counts as "off" only while this still answers ping.
 LAN_HEALTH_HOST=192.0.2.1
-CONNECT_TIMEOUT=3
-PROBE_TIMEOUT=8
-POLL_INTERVAL=3
-WAKE_TIMEOUT=180
-BOOT_TIMEOUT=240
-SHUTDOWN_TIMEOUT=120
-WOL_ATTEMPTS=3
-WOL_RETRY_INTERVAL=20
-OFF_SAMPLES=3
-OFF_CACHE_TTL=300
+# "auto" derives the broadcast address from the route to LAN_HEALTH_HOST.
+WOL_BROADCAST=auto
+
+# --- Optional (defaults shown) -------------------------------------------------
+#WINDOWS_SSH_PORT=22
+#UBUNTU_SSH_PORT=22
+#KALI_SSH_PORT=22
+#WINDOWS_IDENTITY_FILE=~/.ssh/pwnbox_control_windows
+#UBUNTU_IDENTITY_FILE=~/.ssh/pwnbox_control_ubuntu
+#KALI_IDENTITY_FILE=~/.ssh/pwnbox_control_kali
+#KNOWN_HOSTS_FILE=~/.ssh/pwnbox_control_known_hosts
+#WOL_PORT=9
+#WOL_ATTEMPTS=3
+#WOL_RETRY_INTERVAL=20
+#WAKE_TIMEOUT=180
+#BOOT_TIMEOUT=240
+#SHUTDOWN_TIMEOUT=120
+#CONNECT_TIMEOUT=3
+#PROBE_TIMEOUT=8
+#POLL_INTERVAL=3
+#OFF_SAMPLES=3

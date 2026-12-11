@@ -1,13 +1,14 @@
 <#
 .SYNOPSIS
-Prepare Windows LAN control for a bare-metal dual-boot desktop.
+Let the ThinkPad controller reach Windows on the dual-boot main PC over SSH.
 .EXAMPLE
 .\setup-windows.ps1 -CheckOnly
 .EXAMPLE
-.\setup-windows.ps1 -PublicKeyFile .\thinkpad-windows.pub -AllowedRemoteAddress 192.0.2.0/24 -DisableFastStartup
+.\setup-windows.ps1 -PublicKeyFile .\pwnbox_control_windows.pub -DisableFastStartup -EnableWakeOnLan -EthernetAdapter Ethernet
 .DESCRIPTION
-Installation requires elevated Windows PowerShell. Never changes firmware,
-partitions, autologon or VMware. NIC changes are opt-in and do not restart it.
+Installation requires elevated Windows PowerShell. Installs OpenSSH Server, a
+firewall rule and the controller's public key. Never changes firmware or
+partitions. Wake-on-LAN and Fast Startup changes are opt-in; the NIC is not restarted.
 #>
 [CmdletBinding()]
 param(
@@ -15,7 +16,7 @@ param(
     [string[]]$PublicKeyFile = @(),
     [ValidatePattern('^ssh-(ed25519|rsa|ecdsa-sha2-nistp(256|384|521))\s+')]
     [string]$MacPublicKey,
-    [string[]]$AllowedRemoteAddress = @('LocalSubnet'),
+    [string[]]$AllowedRemoteAddress = @('LocalSubnet', '100.64.0.0/10'),
     [string]$EthernetAdapter,
     [switch]$EnableWakeOnLan,
     [switch]$DisableFastStartup
@@ -141,4 +142,4 @@ if ($EnableWakeOnLan) {
     Write-Host 'WoL settings saved without restarting NIC; verify after the next local reboot.'
 }
 Show-Status
-Write-Host 'Next: verify ThinkPad key login and elevated bcdedit /enum firmware through SSH.'
+Write-Host 'Next: on the ThinkPad, connect once to verify this host key (docs/setup.md).'

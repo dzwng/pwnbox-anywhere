@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# Everything the controller key may do on this Linux install. It is the forced
+# SSH command of that key and the only program the key's user may sudo.
+set -Eeuo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+unset BASH_ENV ENV
+SELF=/usr/local/libexec/pwnbox-linux-control
+# Present only on a PC that dual-boots Windows: the Windows entry in "efibootmgr".
+WINDOWS_BOOT_ID_FILE=/etc/pwnbox/windows-boot-id
+ID=
+source /etc/os-release
+
+if [[ $EUID != 0 ]]; then
+    [[ $# == 0 ]] || exit 2
+    case "${SSH_ORIGINAL_COMMAND:-}" in
+        status) printf 'PWNBOX_%s\n' "${ID^^}";;
+        metrics) exec /usr/bin/python3 -I /usr/local/libexec/pwnbox-linux-metrics.py;;
+        metrics-fast) exec /usr/bin/python3 -I /usr/local/libexec/pwnbox-linux-metrics.py --fast;;
+        off|windows|firmware) exec sudo -n "$SELF" "$SSH_ORIGINAL_COMMAND";;
+        *) echo 'Allowed commands: status, metrics, metrics-fast, off, windows, firmware.' >&2; exit 2;;
+    esac
+    exit 0
+fi
+
+[[ $# == 1 ]] || exit 2
+schedule_power() {
+    # The delay lets this SSH reply reach the controller first. An explicit remote
+    # request must override the desktop session's block inhibitors (logind enforces
+    # them against root since systemd 257); delay inhibitors are still honoured.
+    systemd-run --quiet --collect --unit="pwnbox-$1" --on-active=3s \
+        --timer-property=AccuracySec=1s --timer-property=RemainAfterElapse=no \
+        /usr/bin/systemctl --check-inhibitors=no "$1"
+}
+read_boot_order() {
+    BOOT_ORDER=$(efibootmgr | sed -n 's/^BootOrder: //p')
+    [[ $BOOT_ORDER =~ ^[[:xdigit:]]{4}(,[[:xdigit:]]{4})*$ ]] || { echo 'Cannot read firmware BootOrder.' >&2; exit 5; }
+    BOOT_ORDER=${BOOT_ORDER^^}
+}
+read_windows_id() {
+    [[ -r $WINDOWS_BOOT_ID_FILE ]] || { echo 'This PC is not set up as a Windows dual boot.' >&2; exit 2; }
+    read -r WINDOWS_ID < "$WINDOWS_BOOT_ID_FILE"
+    [[ $WINDOWS_ID =~ ^[[:xdigit:]]{4}$ ]] || exit 2
+    WINDOWS_ID=${WINDOWS_ID^^}
+    efibootmgr | grep -i "^Boot${WINDOWS_ID}[* ]" >/dev/null || { echo 'Windows firmware entry not found.' >&2; exit 5; }
+}
+
+case "$1" in
+    off) schedule_power poweroff;;
+    firmware)
+        # Read-only: is Windows still the default firmware boot target?
+        read_windows_id
+        read_boot_order
+        if [[ ${BOOT_ORDER%%,*} == "$WINDOWS_ID" ]]; then echo 'PWNBOX_WINDOWS_FIRST=true'; else echo 'PWNBOX_WINDOWS_FIRST=false'; fi
+        exit 0;;
+    windows)
+        # Boot Windows once, then reboot. Cancelled if the firmware reorders its
+        # permanent BootOrder while taking the one-time target.
+        read_windows_id
+        read_boot_order
+        before=$BOOT_ORDER
+        efibootmgr -n "$WINDOWS_ID" >/dev/null
+        read_boot_order
+        [[ $before == "$BOOT_ORDER" ]] || { echo 'Firmware BootOrder changed while setting BootNext; reboot cancelled.' >&2; exit 5; }
+        efibootmgr | grep -i "^BootNext: $WINDOWS_ID$" >/dev/null || { echo 'BootNext verification failed.' >&2; exit 5; }
+        schedule_power reboot;;
+    *) exit 2;;
+esac
+printf 'PWNBOX_ACCEPTED\n'
