@@ -70,7 +70,8 @@ fi
 tmp=$(mktemp)
 trap 'rm -f -- "$tmp"' EXIT
 printf '%s ALL=(root) NOPASSWD: %s\n' "$user" "$allowed" > "$tmp"
-visudo -cf "$tmp"
+# Only this file is checked: an unrelated problem elsewhere in /etc/sudoers.d must not abort the install.
+visudo -cf "$tmp" >/dev/null
 install -m 0440 -o root -g root "$tmp" /etc/sudoers.d/pwnbox-linux-control
 
 install -d -m 0700 -o "$user" -g "$(id -gn "$user")" "$home_dir/.ssh"
@@ -83,7 +84,6 @@ install -m 0600 -o "$user" -g "$(id -gn "$user")" "$tmp" "$keys"
 rm -f /usr/local/libexec/pwnbox-kali-control /etc/sudoers.d/pwnbox-kali-control /etc/sudoers.d/pwnbox-kali-boot-control \
       /etc/pwnbox/kali-boot-id /etc/pwnbox/ubuntu-boot-id
 rmdir /etc/pwnbox 2>/dev/null || true   # kept only on the dual-boot PC
-visudo -c >/dev/null
 systemctl enable --now ssh
 
 echo
