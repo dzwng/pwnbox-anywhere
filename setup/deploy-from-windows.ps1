@@ -20,10 +20,10 @@ try {
     & scp -o StrictHostKeyChecking=yes $archive "${Relay}:pwnbox-anywhere.tar.gz"
     if ($LASTEXITCODE -ne 0) { throw 'Upload failed; nothing was installed.' }
 } finally { Remove-Item -LiteralPath $archive -ErrorAction SilentlyContinue }
-# A dedicated directory: a git clone you keep on the ThinkPad is never touched.
+# A scratch directory, removed after a successful install; a git clone on the ThinkPad is never touched.
 # No double quotes inside: Windows PowerShell 5.1 drops them when calling ssh.exe.
 $install = 'set -eu; src=$HOME/.cache/pwnbox-deploy; rm -rf -- $src; mkdir -p $src; ' +
     'tar -xzf $HOME/pwnbox-anywhere.tar.gz -C $src; rm -f $HOME/pwnbox-anywhere.tar.gz; ' +
-    'bash $src/pwnbox-anywhere/setup/setup-thinkpad.sh'
+    'bash $src/pwnbox-anywhere/setup/setup-thinkpad.sh; rm -rf -- $src'
 & ssh -t -o StrictHostKeyChecking=yes $Relay $install
 if ($LASTEXITCODE -ne 0) { throw 'Update incomplete; review the output above. No power command was sent.' }

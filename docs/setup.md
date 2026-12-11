@@ -78,8 +78,9 @@ done
 touch ~/.ssh/pwnbox_control_known_hosts && chmod 600 ~/.ssh/pwnbox_control_known_hosts
 ```
 
-Private key ở yên trên ThinkPad. Các bước sau chỉ cần nội dung file `.pub`
-(`cat ~/.ssh/pwnbox_control_kali.pub`), bạn có thể copy/paste hoặc `scp` sang máy đích.
+Private key ở yên trên ThinkPad. Các bước sau chỉ cần **một dòng** `ssh-ed25519 ...` trong
+file `.pub` tương ứng (ví dụ `cat ~/.ssh/pwnbox_control_kali.pub`): copy dòng đó để dán
+vào lệnh cài trên máy đích.
 
 ## 3. PC chính: Windows
 
@@ -96,6 +97,7 @@ Set-ExecutionPolicy -Scope Process Bypass
 Script cài OpenSSH Server, mở cổng 22 cho LAN và Tailscale, cài key, bật Wake-on-LAN
 trên card mạng và tắt Fast Startup (Fast Startup làm Windows "tắt giả", Wake-on-LAN và
 việc đổi OS sẽ không ổn định). Nó không đụng tới BIOS hay phân vùng.
+Cài xong thì file `.pub` không còn cần nữa, xoá được.
 
 Cuối cùng script in ra thông tin máy. Ghi lại ba thứ:
 
@@ -110,13 +112,16 @@ ssh-keygen -lf "$env:ProgramData\ssh\ssh_host_ed25519_key.pub"
 
 ## 4. PC chính: Ubuntu
 
-Khởi động vào Ubuntu. Lưu public key Ubuntu thành file, rồi:
+Khởi động vào Ubuntu, rồi chạy (dán dòng public key Ubuntu vào giữa hai dấu nháy đơn):
 
 ```bash
 sudo efibootmgr | grep -i windows      # ví dụ: Boot0000* Windows Boot Manager  ->  ID là 0000
-git clone https://github.com/dzwng/pwnbox-anywhere.git && cd pwnbox-anywhere
-sudo bash setup/setup-linux.sh --public-key ~/pwnbox_control_ubuntu.pub --windows-boot-id 0000
+git clone https://github.com/dzwng/pwnbox-anywhere.git /tmp/pwnbox-anywhere
+sudo bash /tmp/pwnbox-anywhere/setup/setup-linux.sh --public-key 'ssh-ed25519 AAAA...' --windows-boot-id 0000
+rm -rf /tmp/pwnbox-anywhere
 ```
+
+Repo chỉ cần lúc cài, nên clone vào `/tmp` và xoá ngay sau đó.
 
 Script cài một chương trình nhỏ tại `/usr/local/libexec/pwnbox-linux-control` và khoá
 key của ThinkPad vào đúng chương trình đó. Key này chỉ làm được: báo trạng thái,
@@ -131,8 +136,9 @@ của card mạng. Nếu dòng `Wake-on` không phải `g`, làm theo
 Giống Ubuntu nhưng **không** có `--windows-boot-id`, vì máy này chỉ có một hệ điều hành:
 
 ```bash
-git clone https://github.com/dzwng/pwnbox-anywhere.git && cd pwnbox-anywhere
-sudo bash setup/setup-linux.sh --public-key ~/pwnbox_control_kali.pub
+git clone https://github.com/dzwng/pwnbox-anywhere.git /tmp/pwnbox-anywhere
+sudo bash /tmp/pwnbox-anywhere/setup/setup-linux.sh --public-key 'ssh-ed25519 AAAA...'
+rm -rf /tmp/pwnbox-anywhere
 ```
 
 Ghi lại ba thứ script in ra ở cuối: **fingerprint host key**, **MAC** của card mạng dây
@@ -300,11 +306,19 @@ chỉ cần cập nhật ThinkPad, sửa config và cài PC Kali.
    Làm bằng một lệnh (có giữ bản sao lưu):
 
    ```bash
-   cd ~/.config/pwnbox && cp pwnbox.conf pwnbox.conf.bak
-   sed -i -E -e 's/^DESKTOP_MAC=/MAIN_MAC=/' -e 's/^KALI_WINDOWS_BCD_GUID=/UBUNTU_BCD_GUID=/' \
-     -e 's/^KALI_(HOST|USER|SSH_PORT|IDENTITY_FILE)=/UBUNTU_\1=/' \
-     -e '/^(LINUX_OS|WINDOWS_BOOT_ID|KALI_BOOT_ID|OFF_CACHE_TTL)=/d' pwnbox.conf
+   cd ~/.config/pwnbox
+   if grep -q '^DESKTOP_MAC=' pwnbox.conf; then
+     cp pwnbox.conf pwnbox.conf.bak
+     sed -i -E -e 's/^DESKTOP_MAC=/MAIN_MAC=/' -e 's/^KALI_WINDOWS_BCD_GUID=/UBUNTU_BCD_GUID=/' \
+       -e 's/^KALI_(HOST|USER|SSH_PORT|IDENTITY_FILE)=/UBUNTU_\1=/' \
+       -e '/^(LINUX_OS|WINDOWS_BOOT_ID|KALI_BOOT_ID|OFF_CACHE_TTL)=/d' pwnbox.conf
+     echo 'Converted.'
+   else
+     echo 'Already in the new format; nothing changed.'
+   fi
    ```
+
+   Lệnh chỉ chạy khi file còn ở định dạng cũ, nên lỡ chạy lại cũng không làm hỏng các dòng `KALI_*` mới.
 
    Sau đó kiểm tra file có dòng `LAN_HEALTH_HOST=` trỏ tới IP router (bản cũ cho phép bỏ trống,
    bản này bắt buộc): `grep LAN_HEALTH_HOST pwnbox.conf`.
@@ -320,11 +334,31 @@ chỉ cần cập nhật ThinkPad, sửa config và cài PC Kali.
    vào config ([mục 6](#6-thinkpad-điền-config)), xác minh host key Kali
    ([mục 7](#7-thinkpad-xác-minh-host-key)), rồi `pwnbox doctor`.
 
-5. Trên Mac, nếu `~/.zshrc` còn dòng `source .../macos-pwnbox.zsh` (hoặc `pwnbox.zsh`) của bản cũ
+5. Trên Mac, nếu `~/.zshrc` còn dòng `source ~/.config/pwnbox/aliases.zsh` của bản cũ
    thì xoá dòng đó: các hàm `pwnbox`, `pc_up`, `kali_up`, `pwnbox_vnc`... không còn dùng được.
 
-Tuỳ chọn: chạy lại `setup/setup-linux.sh` trên Ubuntu (lệnh ở mục 4) để đổi sang tên
-chương trình mới và dọn file cũ. Không bắt buộc, chương trình cũ vẫn tương thích.
+6. Dọn những gì bản cũ để lại (không bắt buộc, mọi thứ vẫn chạy nếu bỏ qua):
+
+   - **ThinkPad**: config, key và danh sách website của các tính năng đã bỏ, và bản sao lưu
+     config sau khi `pwnbox doctor` đã ổn.
+
+     ```bash
+     rm -f ~/.config/pwnbox/vmware.conf ~/.config/pwnbox/sites.json ~/.config/pwnbox/pwnbox.conf.bak
+     rm -f ~/.ssh/pwnbox_control_kali_vm ~/.ssh/pwnbox_control_kali_vm.pub ~/.ssh/pwnbox_vm_known_hosts
+     rm -f ~/.local/state/pwnbox/state-* ~/.local/state/pwnbox/operation.lock ~/.local/state/pwnbox/*.err
+     ```
+
+   - **Ubuntu trên PC chính**: chạy lại lệnh cài ở [mục 4](#4-pc-chính-ubuntu). Nó thay chương trình
+     `pwnbox-kali-control` bằng tên mới và xoá file cũ trong `/etc/pwnbox` và `/etc/sudoers.d`.
+   - **Windows trên PC chính** (PowerShell admin), nếu từng cài phần VMware:
+
+     ```powershell
+     Unregister-ScheduledTask -TaskName 'Pwnbox Kali VMware' -Confirm:$false
+     Remove-Item -Recurse -Force "$env:ProgramData\pwnbox"
+     ```
+
+   - **Mac**: xoá `~/.config/pwnbox/` (file `aliases.zsh` cũ) và các mục `Host` không còn dùng
+     trong `~/.ssh/config`.
 
 ## 13. Cập nhật
 
