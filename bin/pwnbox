@@ -8,10 +8,10 @@ done
 
 usage() {
     cat <<'USAGE'
-Usage: pwnbox status                     what both PCs are doing
-       pwnbox main windows|ubuntu|off    main PC: boot or switch to an OS, or shut down
-       pwnbox kali on|off                Kali PC: wake or shut down
-       pwnbox doctor                     check config, LAN and every SSH endpoint
+Usage: pwnbox status                             what both PCs are doing
+       pwnbox main windows|ubuntu|restart|off    main PC: boot or switch to an OS, restart it, or shut down
+       pwnbox kali on|restart|off                Kali PC: wake, restart or shut down
+       pwnbox doctor                             check config, LAN and every SSH endpoint
 Exit codes: 0 ok, 2 usage/config, 3 state unknown, 4 timeout,
             5 the PC refused the command, 6 that PC is busy with another operation.
 USAGE
@@ -48,6 +48,27 @@ power_off() {
     begin_transition "$SHUTDOWN_TIMEOUT"
     shutdown_os "$STATE"
     wait_off
+}
+
+# restart: reboot the running OS and come back to the same one.
+restart() {
+    local os=$STATE
+    is_running || fail 3 "The $MACHINE PC is $STATE, not a verified running OS; restart not sent."
+    if [[ $os == UBUNTU ]]; then
+        # The firmware boots Windows first, so Ubuntu is only ever reached through it.
+        log 'Ubuntu restarts through Windows, the default boot target.'
+        start WINDOWS
+        start UBUNTU
+        return 0
+    fi
+    begin_transition "$SHUTDOWN_TIMEOUT"
+    restart_os "$os"
+    wait_down "$os"
+    begin_transition "$BOOT_TIMEOUT"
+    log "Waiting for the PC to boot (up to ${BOOT_TIMEOUT}s)..."
+    wait_ready ANY "$BOOT_TIMEOUT"
+    # On the main PC the firmware may have picked the other OS; start settles that.
+    if [[ $STATE == "$os" ]]; then log "$os is ready."; else start "$os"; fi
 }
 
 doctor() {
@@ -100,7 +121,7 @@ metrics() {
 case "${1:-help}:${2-}:${3-}" in
     help::|-h::|--help::) usage; exit 0;;
     status::|doctor::) ;;
-    main:windows:|main:ubuntu:|main:off:|kali:on:|kali:off:) ;;
+    main:windows:|main:ubuntu:|main:restart:|main:off:|kali:on:|kali:restart:|kali:off:) ;;
     # Used by the dashboard only: one PC's state, and read-only metrics OS fast|disk.
     main:status:|kali:status:) ;;
     metrics:WINDOWS:fast|metrics:WINDOWS:disk|metrics:UBUNTU:fast|metrics:UBUNTU:disk|metrics:KALI:fast|metrics:KALI:disk) ;;
@@ -139,6 +160,7 @@ detect_state
 log "${MACHINE^} PC is $STATE."
 case $2 in
     off) power_off;;
+    restart) restart;;
     on) start KALI;;
     *) start "${2^^}";;
 esac

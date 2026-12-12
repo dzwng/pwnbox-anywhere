@@ -52,7 +52,7 @@ reset() {
     rm -f -- "$work/state/"transition-*
     cp "$work/config.orig" "$work/config"
     unset MOCK_ACTION_FAIL MOCK_DISCONNECT MOCK_HUNG MOCK_WOL_FAIL MOCK_LAN_DOWN MOCK_NO_REBOOT MOCK_NO_ACK \
-        MOCK_ORDER_CHANGE_ON_SET MOCK_ORDER_CHANGE_ON_BOOT MOCK_FIRMWARE_UNAVAILABLE MOCK_MARKER
+        MOCK_ORDER_CHANGE_ON_SET MOCK_ORDER_CHANGE_ON_BOOT MOCK_FIRMWARE_UNAVAILABLE MOCK_MARKER MOCK_OLD_HELPER
 }
 run() {
     local expected=$1 rc=0; shift
@@ -112,6 +112,22 @@ reset WINDOWS KALI; run 0 kali off; actions 'kali->off'; kali_is OFF; main_is WI
 reset OFF OFF; run 0 kali off; actions ''
 reset OFF ALIVE; run 3 kali off; actions ''
 
+# --- Restart: back to the same OS, believed only after the OS went away ---
+reset WINDOWS KALI; run 0 kali restart; actions 'kali->restart'; kali_is KALI; main_is WINDOWS; err 'KALI is ready'
+reset WINDOWS OFF; run 0 main restart; actions 'windows->restart'; main_is WINDOWS; err 'WINDOWS is ready'
+reset UBUNTU OFF; run 0 main restart; actions $'ubuntu->windows\nwindows->ubuntu'; main_is UBUNTU; err 'UBUNTU is ready'
+reset WINDOWS OFF; printf 'UBUNTU,WINDOWS' > "$work/boot-order"   # the firmware came up in the other OS
+run 0 main restart; actions $'windows->restart\nubuntu->windows'; main_is WINDOWS; err 'WARNING: Windows is no longer first'
+for state in OFF ALIVE; do
+    reset "$state" "$state"; run 3 main restart; run 3 kali restart; actions ''; err 'restart not sent'
+done
+reset OFF KALI; export MOCK_NO_REBOOT=1; run 4 kali restart; actions 'kali->restart'; err 'Restart not verified'
+reset WINDOWS OFF; export MOCK_NO_REBOOT=1; run 4 main restart; actions 'windows->restart'
+reset OFF KALI; export MOCK_ACTION_FAIL=1; run 5 kali restart; actions 'kali->restart'; kali_is KALI
+reset OFF KALI; export MOCK_DISCONNECT=1; run 0 kali restart; actions 'kali->restart'; kali_is KALI
+reset OFF KALI; export MOCK_OLD_HELPER=1; run 5 kali restart; actions 'kali->restart'; err 're-run setup/setup-linux.sh'
+reset OFF KALI; export MOCK_OLD_HELPER=1; run 5 kali off; kali_is KALI
+
 # --- A command is never sent twice; a dropped reply is settled by observation ---
 reset WINDOWS OFF; export MOCK_ACTION_FAIL=1; run 5 main ubuntu; actions 'windows->ubuntu'; main_is WINDOWS
 reset UBUNTU OFF; export MOCK_ACTION_FAIL=1; run 5 main windows; actions 'ubuntu->windows'; main_is UBUNTU
@@ -140,7 +156,7 @@ actions ''
 
 # --- Usage and config are rejected before anything is contacted ---
 reset WINDOWS KALI
-for arguments in 'main on' 'main kali' 'kali windows' 'kali ubuntu' 'wake' 'off' 'main' 'main off now' 'main ubuntu;off' 'metrics KALI fast;id'; do
+for arguments in 'main on' 'main kali' 'main reboot' 'kali windows' 'kali ubuntu' 'restart' 'wake' 'off' 'main' 'main off now' 'main ubuntu;off' 'metrics KALI fast;id'; do
     # shellcheck disable=SC2086
     run 2 $arguments
 done

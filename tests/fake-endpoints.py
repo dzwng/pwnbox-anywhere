@@ -113,6 +113,13 @@ if os_name == 'WINDOWS':
             sys.exit(5)
         if not flag('NO_REBOOT'):
             set_state(machine, 'TRANSITION:UBUNTU')
+    elif '/r /t 0' in command:
+        record('windows->restart')
+        if flag('ACTION_FAIL'):
+            sys.exit(5)
+        if not flag('NO_REBOOT'):
+            # Two silent probes, then whatever the firmware boots first.
+            set_state(machine, 'TRANSITION:TRANSITION:' + (root / 'boot-order').read_text().split(',')[0])
     else:
         assert '/s /t 0' in command
         record('windows->off')
@@ -123,15 +130,23 @@ else:
     if command == 'status':
         print('PWNBOX_' + os.environ.get('MOCK_MARKER', os_name))
         sys.exit(0)
-    allowed = ('off', 'windows', 'firmware') if os_name == 'UBUNTU' else ('off',)
+    # Ubuntu is restarted through "windows": a control program installed by an older release has no "restart".
+    allowed = ('off', 'windows', 'firmware') if os_name == 'UBUNTU' else ('off', 'restart')
     assert command in allowed, f'{os_name} received {command}'
     if command == 'firmware':
         windows_first()
         sys.exit(0)
     record(f'{os_name.lower()}->{command}')
+    if flag('OLD_HELPER'):
+        print('Allowed commands: status, metrics, metrics-fast, off, windows, firmware.', file=sys.stderr)
+        sys.exit(2)
     if flag('ACTION_FAIL'):
         sys.exit(5)
-    set_state(machine, 'TRANSITION:WINDOWS' if command == 'windows' else 'OFF')
+    if command == 'restart':
+        if not flag('NO_REBOOT'):
+            set_state(machine, f'TRANSITION:TRANSITION:{os_name}')
+    else:
+        set_state(machine, 'TRANSITION:WINDOWS' if command == 'windows' else 'OFF')
 if flag('DISCONNECT'):
     sys.exit(255)
 if flag('NO_ACK'):

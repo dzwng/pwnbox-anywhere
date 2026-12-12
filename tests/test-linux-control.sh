@@ -61,6 +61,7 @@ printf 'ID=ubuntu\n' > "$work/os-release"
 printf '0000\n' > "$work/pwnbox/windows-boot-id"
 printf '0000,0002' > "$work/order"
 run 0 off; actions 'poweroff'; accepted
+run 0 restart; actions 'reboot'; accepted    # no boot target: the firmware order decides
 run 0 windows; actions $'bootnext:0000\nreboot'; accepted
 run 0 firmware; actions ''; says 'PWNBOX_WINDOWS_FIRST=true'
 printf '0002,0000' > "$work/order"
@@ -68,6 +69,7 @@ run 0 firmware; actions ''; says 'PWNBOX_WINDOWS_FIRST=false'
 printf '0000,0002' > "$work/order"
 export MOCK_SCHEDULE_FAIL=1
 run 1 off; actions ''; refused
+run 1 restart; actions ''; refused
 run 1 windows; actions 'bootnext:0000'; refused
 unset MOCK_SCHEDULE_FAIL
 export MOCK_ORDER_CHANGE=1          # firmware reordered itself: do not reboot
@@ -88,16 +90,17 @@ for command in status reboot 'off; reboot' bootnext-windows ''; do
 done
 run 2 off extra; actions ''
 
-# --- As root on a single-OS PC (Kali): power off only ---
+# --- As root on a single-OS PC (Kali): power off and restart only ---
 printf 'ID=kali\n' > "$work/os-release"
 rm "$work/pwnbox/windows-boot-id"
 run 0 off; actions 'poweroff'; accepted
+run 0 restart; actions 'reboot'; accepted
 run 2 windows; actions ''; refused
 run 2 firmware; actions ''
 
 # --- As the SSH user: a fixed allowlist, privileged commands only through sudo ---
 export MOCK_EUID=1000
-for command in off windows firmware; do
+for command in off restart windows firmware; do
     export SSH_ORIGINAL_COMMAND=$command
     run 0; actions "sudo:$command"
 done

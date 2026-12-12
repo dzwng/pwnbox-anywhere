@@ -16,8 +16,8 @@ if [[ $EUID != 0 ]]; then
         status) printf 'PWNBOX_%s\n' "${ID^^}";;
         metrics) exec /usr/bin/python3 -I /usr/local/libexec/pwnbox-linux-metrics.py;;
         metrics-fast) exec /usr/bin/python3 -I /usr/local/libexec/pwnbox-linux-metrics.py --fast;;
-        off|windows|firmware) exec sudo -n "$SELF" "$SSH_ORIGINAL_COMMAND";;
-        *) echo 'Allowed commands: status, metrics, metrics-fast, off, windows, firmware.' >&2; exit 2;;
+        off|restart|windows|firmware) exec sudo -n "$SELF" "$SSH_ORIGINAL_COMMAND";;
+        *) echo 'Allowed commands: status, metrics, metrics-fast, off, restart, windows, firmware.' >&2; exit 2;;
     esac
     exit 0
 fi
@@ -46,6 +46,7 @@ read_windows_id() {
 
 case "$1" in
     off) schedule_power poweroff;;
+    restart) schedule_power reboot;;
     firmware)
         # Read-only: is Windows still the default firmware boot target?
         read_windows_id

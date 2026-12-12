@@ -125,7 +125,7 @@ Repo chỉ cần lúc cài, nên clone vào `/tmp` và xoá ngay sau đó.
 
 Script cài một chương trình nhỏ tại `/usr/local/libexec/pwnbox-linux-control` và khoá
 key của ThinkPad vào đúng chương trình đó. Key này chỉ làm được: báo trạng thái,
-đọc số liệu, tắt máy, restart sang Windows. Script không sửa GRUB hay thứ tự boot.
+đọc số liệu, restart, tắt máy, restart sang Windows. Script không sửa GRUB hay thứ tự boot.
 
 Script in ra **fingerprint host key** (ghi lại cho bước 7) và trạng thái Wake-on-LAN
 của card mạng. Nếu dòng `Wake-on` không phải `g`, làm theo
@@ -229,9 +229,12 @@ pwnbox status
 | Ubuntu | Main PC → **Windows** | Restart một lần sang Windows |
 | PC chính tắt | Main PC → **Ubuntu** | Bật vào Windows, rồi tự restart sang Ubuntu |
 | Ubuntu hoặc Windows | Main PC → **Off** | Máy tắt |
+| Kali bật | Kali PC → **Restart** | Máy khởi động lại, hiện lại *Running Kali Linux* |
+| Windows | Main PC → **Restart** | Khởi động lại vào Windows |
+| Ubuntu | Main PC → **Restart** | Restart sang Windows, rồi tự restart về Ubuntu |
 | Sau khi tắt từ Ubuntu | Main PC → **Windows** | Vẫn bật lại được (Wake-on-LAN còn sau khi Linux tắt máy) |
 
-Mỗi nút tương ứng một lệnh (`pwnbox main windows|ubuntu|off`, `pwnbox kali on|off`),
+Mỗi nút tương ứng một lệnh (`pwnbox main windows|ubuntu|restart|off`, `pwnbox kali on|restart|off`),
 nên bạn cũng có thể thử ngay trong terminal của ThinkPad nếu dashboard chưa sẵn sàng.
 
 ## 9. Dashboard
@@ -261,9 +264,13 @@ tailscale serve status                   # đường vào qua Tailscale
 
 ## 10. Dùng hằng ngày
 
-Mở địa chỉ dashboard trên điện thoại hoặc laptop (đang bật Tailscale) và lưu lại:
-trên iPhone chọn *Share → Add to Home Screen*, trên máy tính thì bookmark.
-Mọi việc bật, tắt, đổi OS đều làm ở đây.
+Mở địa chỉ dashboard trên điện thoại hoặc laptop (đang bật Tailscale) và lưu lại.
+Mọi việc bật, tắt, restart, đổi OS đều làm ở đây.
+
+- **iPhone**: mở bằng Safari, bấm *Chia sẻ → Thêm vào Màn hình chính*. Dashboard chạy
+  toàn màn hình với icon riêng như một app. App này giữ phiên đăng nhập riêng, nên
+  lần đầu mở từ icon bạn đăng nhập lại một lần.
+- **Máy tính**: bookmark.
 
 Khi PC đã bật, kết nối thẳng tới nó qua Tailscale bằng SSH hoặc RustDesk như bình thường;
 repo này không quản lý phần đó.
@@ -374,6 +381,11 @@ Hoặc đẩy từ Windows mà không cần repo trên ThinkPad (chỉ gửi nh�
 .\setup\deploy-from-windows.ps1 -Relay your_debian_user@ten-thinkpad
 ```
 
+Bản cập nhật có thêm lệnh cho máy Linux (ví dụ nút **Restart** của PC Kali) thì chạy lại
+lệnh cài ở [mục 5](#5-pc-kali) trên máy đó; chạy lại bao nhiêu lần cũng an toàn. Nếu chưa
+làm, dashboard báo `refused the command (exit 2)` và nhắc đúng việc này. Ubuntu trên PC
+chính không cần: restart của nó dùng lại lệnh "restart sang Windows" đã có.
+
 ## 14. Xử lý sự cố
 
 Bắt đầu bằng `pwnbox doctor` (hoặc **Connection check** trên dashboard).
@@ -386,6 +398,8 @@ Bắt đầu bằng `pwnbox doctor` (hoặc **Connection check** trên dashboard
 | `Host key verification failed` | Cài lại hệ điều hành nên host key đổi | `ssh-keygen -R pwnbox-control-<os> -f ~/.ssh/pwnbox_control_known_hosts`, rồi làm lại bước 7 |
 | Máy tắt mà trạng thái `UNKNOWN` thay vì `OFF` | Router (`LAN_HEALTH_HOST`) không trả lời ping | Sửa `LAN_HEALTH_HOST` thành IP một thiết bị luôn bật trong LAN |
 | Đổi sang Ubuntu báo `refused the command` | Sai `UBUNTU_BCD_GUID`, hoặc BIOS đổi thứ tự boot khi đặt BootNext | Lấy lại GUID bằng `bcdedit /enum firmware`; xem [mục 11](#11-thứ-tự-boot-của-pc-chính) |
+| Restart PC Kali báo `refused the command (exit 2)` | Chương trình điều khiển trên Kali cũ hơn controller | Chạy lại lệnh cài ở [mục 5](#5-pc-kali) trên PC Kali |
+| `Restart not verified` | Máy nhận lệnh nhưng vẫn trả lời sau thời gian chờ (đang cài update, hoặc một chương trình chặn restart) | Xem trực tiếp trên máy; thử lại sau |
 | `old single-PC config format` | Config còn key của bản cũ | [Mục 12](#12-nâng-cấp-từ-bản-một-pc) |
 | Dashboard không mở được | Dịch vụ dừng hoặc Tailscale Serve mất đường vào | `systemctl status pwnbox-web`, `tailscale serve status`, chạy lại `bash setup/setup-thinkpad.sh` |
 

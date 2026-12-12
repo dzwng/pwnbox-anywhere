@@ -121,7 +121,8 @@ class DashboardCase(unittest.TestCase):
 
 class SecurityTests(DashboardCase):
     def test_static_allowlist_needs_no_login_and_everything_else_does(self):
-        for path in ("/", "/app.js", "/scene.js", "/style.css", "/icon.svg", "/vendor/three.module.min.js"):
+        for path in ("/", "/app.js", "/scene.js", "/style.css", "/icon.svg", "/icon-180.png", "/icon-512.png",
+                     "/manifest.webmanifest", "/vendor/three.module.min.js"):
             status, headers, _ = self.request(path)
             self.assertEqual(status, 200, path)
             self.assertIn("script-src 'self'", headers["Content-Security-Policy"])
@@ -212,6 +213,24 @@ class OperationTests(DashboardCase):
         self.assertEqual(self.act("main-ubuntu")[0], 202)                                 # still idempotent afterwards
         self.assertEqual(sorted(self.backend.calls), [("kali", "on"), ("main", "ubuntu")])
 
+    def test_restart_ends_in_the_os_that_was_running(self):
+        self.login()
+        self.assertTrue(wait_for(lambda: self.machine("main")["state"] == "WINDOWS"))
+        self.assertEqual(self.act("main-restart")[0], 202)
+        self.assertTrue(self.backend.entered["main"].wait(2))
+        self.assertEqual(self.machine("main")["state"], "TRANSITIONING")
+        self.backend.release.set()
+        self.assertTrue(wait_for(lambda: self.request("/api/snapshot")[2]["jobs"][0]["status"] == "success"))
+        self.assertEqual(self.machine("main")["state"], "WINDOWS")
+        self.assertEqual(self.backend.calls, [("main", "restart")])
+
+    def test_restart_from_an_unverified_state_is_rechecked_instead_of_trusted(self):
+        self.login()                                    # nothing has been polled yet: the page shows UNKNOWN
+        self.backend.release.set()
+        self.assertEqual(self.act("kali-restart")[0], 202)
+        self.assertTrue(wait_for(lambda: self.request("/api/snapshot")[2]["jobs"][0]["status"] == "success"))
+        self.assertTrue(wait_for(lambda: self.machine("kali")["state"] == "OFF"))   # what the next check found
+
     def test_failed_operation_leaves_the_pc_unknown_until_rechecked(self):
         self.login()
         self.backend.code = 4
@@ -243,6 +262,12 @@ class PollingTests(DashboardCase):
 
 class DemoTests(DashboardCase):
     backend_class = DemoBackend
+
+    def test_demo_restart_needs_a_running_os(self):
+        messages = []
+        self.assertEqual(self.backend.operate("kali", "restart", messages.append), 3)   # the demo Kali PC starts off
+        self.assertIn("restart not sent", messages[-1])
+        self.assertEqual(self.backend.states["kali"], "OFF")
 
     def test_demo_answers_on_both_loopback_names(self):
         local = f"http://localhost:{self.server.server_port}"

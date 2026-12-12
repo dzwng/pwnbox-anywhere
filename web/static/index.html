@@ -8,7 +8,8 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <title>Pwnbox</title>
   <link rel="icon" href="/icon.svg">
-  <link rel="apple-touch-icon" href="/icon.svg">
+  <link rel="apple-touch-icon" href="/icon-180.png">
+  <link rel="manifest" href="/manifest.webmanifest">
   <link rel="stylesheet" href="/style.css">
   <script type="module" src="/app.js"></script>
 </head>
@@ -52,6 +53,7 @@
         <button type="button" data-verb="ubuntu" data-state="UBUNTU">Ubuntu</button>
         <button type="button" data-verb="off" data-state="OFF">Off</button>
       </div>
+      <button class="quiet restart" type="button" data-verb="restart" hidden>Restart</button>
       <p class="progress" hidden></p>
       <dl class="meters" hidden></dl>
     </section>
@@ -66,6 +68,7 @@
         <button type="button" data-verb="on" data-state="KALI">On</button>
         <button type="button" data-verb="off" data-state="OFF">Off</button>
       </div>
+      <button class="quiet restart" type="button" data-verb="restart" hidden>Restart</button>
       <p class="progress" hidden></p>
       <dl class="meters" hidden></dl>
     </section>

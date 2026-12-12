@@ -14,7 +14,10 @@ remote_action() {
         log 'The connection closed before the reply arrived; verifying the result instead of resending.'
     elif (( rc != 0 )); then
         cat "$errors" >&2
-        fail 5 "$os refused the command (exit $rc); nothing was resent."
+        local hint=
+        # The Linux control program answers 2 to a command it does not know.
+        [[ $os == WINDOWS || $rc != 2 ]] || hint=" Its control program may be older than this controller: re-run setup/setup-linux.sh on that PC."
+        fail 5 "$os refused the command (exit $rc); nothing was resent.$hint"
     elif [[ $output != *PWNBOX_ACCEPTED* ]]; then
         fail 5 "$os did not acknowledge the command."
     fi
@@ -26,6 +29,16 @@ shutdown_os() {
         remote_action WINDOWS "& shutdown.exe /s /t 0; if (\$LASTEXITCODE -ne 0) { exit 5 }; Write-Output 'PWNBOX_ACCEPTED'"
     else
         remote_action "$1" off
+    fi
+}
+
+# Reboot without choosing a boot target: the firmware decides what comes up.
+restart_os() {
+    log "Asking $1 to restart..."
+    if [[ $1 == WINDOWS ]]; then
+        remote_action WINDOWS "& shutdown.exe /r /t 0; if (\$LASTEXITCODE -ne 0) { exit 5 }; Write-Output 'PWNBOX_ACCEPTED'"
+    else
+        remote_action "$1" restart
     fi
 }
 

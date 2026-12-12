@@ -31,10 +31,12 @@ from metrics import LinuxMetrics
 ROOT = Path(__file__).resolve().parent.parent
 STATIC = ROOT / "web" / "static"
 PWNBOX = str(ROOT / "bin" / "pwnbox")
-# Each PC, the OSes it can run, and what every dashboard verb should end in.
+# Each PC, the OSes it can run, and what every dashboard verb should end in
+# (None: the OS that was running when the verb was sent).
 MACHINES = {
-    "main": {"oses": ("WINDOWS", "UBUNTU"), "verbs": {"windows": "WINDOWS", "ubuntu": "UBUNTU", "off": "OFF"}},
-    "kali": {"oses": ("KALI",), "verbs": {"on": "KALI", "off": "OFF"}},
+    "main": {"oses": ("WINDOWS", "UBUNTU"),
+             "verbs": {"windows": "WINDOWS", "ubuntu": "UBUNTU", "restart": None, "off": "OFF"}},
+    "kali": {"oses": ("KALI",), "verbs": {"on": "KALI", "restart": None, "off": "OFF"}},
 }
 ACTIONS = {f"{machine}-{verb}": (machine, verb) for machine, spec in MACHINES.items() for verb in spec["verbs"]}
 IDLE_STATES = ("OFF", "UNKNOWN", "TRANSITIONING")
@@ -232,13 +234,18 @@ class DemoBackend(Backend):
             f"{name.capitalize()} PC: {state}" for name, state in self.states.items())
 
     def operate(self, machine, verb, emit):
-        target = MACHINES[machine]["verbs"][verb]
         current = self.states[machine]
+        target = MACHINES[machine]["verbs"][verb] or current
         emit(f"{machine.capitalize()} PC is {current}.")
-        if current == target:
+        if verb == "restart":
+            if current not in MACHINES[machine]["oses"]:
+                emit(f"The {machine} PC is {current}, not a verified running OS; restart not sent.")
+                return 3
+            emit(f"Asking {current} to restart...")
+        elif current == target:
             emit("Already there.")
             return 0
-        if target == "OFF":
+        elif target == "OFF":
             emit(f"Asking {current} to shut down...")
         elif current == "OFF":
             emit("Wake-on-LAN sent.")
@@ -358,13 +365,14 @@ class ControlCenter:
             job_id, new = self.store.submit(action, request_id)
             if new:
                 view = self.machines[machine]
+                target = MACHINES[machine]["verbs"][verb] or view.state
                 view.job, view.metrics = job_id, {}
                 view.epoch += 1
                 view.set("TRANSITIONING")
-                threading.Thread(target=self.run_job, args=(job_id, machine, verb), daemon=True).start()
+                threading.Thread(target=self.run_job, args=(job_id, machine, verb, target), daemon=True).start()
             return job_id
 
-    def run_job(self, job_id, machine, verb):
+    def run_job(self, job_id, machine, verb, target):
         code = 5
         try:
             code = self.backend.operate(machine, verb, lambda message: self.store.event(job_id, message))
@@ -373,13 +381,15 @@ class ControlCenter:
         with self.lock:
             view = self.machines[machine]
             # The CLI only succeeds after verifying the result itself.
-            if code == 0:
-                view.set(MACHINES[machine]["verbs"][verb])
-            else:
+            if code != 0:
                 view.set("UNKNOWN", "The last operation did not finish; checking the PC.")
+            elif target in MACHINES[machine]["oses"] + ("OFF",):
+                view.set(target)
+            else:
+                view.set("UNKNOWN")  # A restart sent before this page had seen which OS was running.
             view.epoch += 1
             view.job = None
-            view.status_due = time.monotonic() + (30 if code == 0 else 0)
+            view.status_due = time.monotonic() + (0 if view.state == "UNKNOWN" else 30)
             view.metrics_due = view.disk_due = 0
             self.store.finish(job_id, code)
 
@@ -397,7 +407,8 @@ class ControlCenter:
 class StaticFiles:
     """A fixed allowlist of front-end files, served gzip-compressed with ETags."""
     TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
-             ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml"}
+             ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png",
+             ".webmanifest": "application/manifest+json"}
 
     def __init__(self, reload=False):
         self.reload = reload      # Demo mode re-reads files so front-end edits show at once.

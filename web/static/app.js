@@ -12,8 +12,10 @@ const OS = { WINDOWS: 'Windows 11', UBUNTU: 'Ubuntu', KALI: 'Kali Linux' };
 const ACTIONS = {
   'main-windows': { doing: 'Starting Windows', target: 'WINDOWS', go: 'Start Windows' },
   'main-ubuntu': { doing: 'Starting Ubuntu', target: 'UBUNTU', go: 'Start Ubuntu' },
+  'main-restart': { doing: 'Restarting', target: null, go: 'Restart' },
   'main-off': { doing: 'Shutting down', target: 'OFF', go: 'Shut down' },
   'kali-on': { doing: 'Starting Kali', target: 'KALI', go: 'Turn on' },
+  'kali-restart': { doing: 'Restarting', target: null, go: 'Restart' },
   'kali-off': { doing: 'Shutting down', target: 'OFF', go: 'Shut down' },
 };
 
@@ -114,6 +116,10 @@ function renderPc(name) {
     button.disabled = !!job || current || document.body.classList.contains('lost') ||
       (button.dataset.verb === 'off' && !running(view.state));
   }
+  // Restart is offered only for an OS that is verified to be running.
+  const restart = panel.querySelector('.restart');
+  restart.hidden = !!job || !running(view.state);
+  restart.disabled = document.body.classList.contains('lost');
 
   // The line under the switch: live progress, or why the last attempt failed.
   const latest = snapshot.jobs.find(j => machineOf(j.action) === name);
@@ -155,7 +161,7 @@ function renderJobs() {
     return el('li', { className: job.status }, el('b', {}, jobTitle(job)), el('time', {}, clock(job.started)),
       el('span', { className: 'result' }, results[job.status] + (job.status === 'success' ? took : '')), log);
   });
-  $('jobs').replaceChildren(...(rows.length ? rows : [el('li', { className: 'empty' }, 'Nothing yet. Every start, switch and shutdown is listed here with its log.')]));
+  $('jobs').replaceChildren(...(rows.length ? rows : [el('li', { className: 'empty' }, 'Nothing yet. Every start, switch, restart and shutdown is listed here with its log.')]));
 }
 
 function renderCheck() {
@@ -205,7 +211,12 @@ function ask(name, verb) {
   const action = `${name}-${verb}`, view = snapshot.machines[name], on = running(view.state);
   const pc = PCS[name], to = OS[ACTIONS[action].target];
   let title, text;
-  if (verb === 'off') {
+  if (verb === 'restart') {
+    title = `Restart the ${pc}?`;
+    text = view.state === 'UBUNTU'
+      ? 'Ubuntu closes everything. The PC boots Windows first, then restarts into Ubuntu again. Unsaved work there is lost. Allow three to four minutes.'
+      : `${OS[view.state]} closes everything and the PC reboots. Unsaved work there is lost. It is back in a minute or two.`;
+  } else if (verb === 'off') {
     title = `Shut down the ${pc}?`;
     text = `${OS[view.state]} closes everything and powers off. Unsaved work there is lost.`;
   } else if (on) {
@@ -225,7 +236,7 @@ function ask(name, verb) {
   $('confirm').showModal();
 }
 
-document.querySelectorAll('.switch button').forEach(button => button.addEventListener('click', () => {
+document.querySelectorAll('.switch button, .restart').forEach(button => button.addEventListener('click', () => {
   if (snapshot) ask(button.closest('.pc').dataset.machine, button.dataset.verb);
 }));
 $('confirm-go').addEventListener('click', async () => {

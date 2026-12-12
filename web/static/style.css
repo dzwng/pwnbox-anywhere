@@ -164,6 +164,7 @@ main { width: var(--page); margin: -34px auto 0; position: relative; z-index: 2;
 }
 @keyframes breathe { 50% { opacity: 0.25; } }
 
+.restart { display: block; margin: 12px 0 0 auto; }
 .progress { margin-top: 14px; color: var(--dim); font-size: 0.9375rem; display: flex; gap: 10px; justify-content: space-between; }
 .progress time { flex: none; color: var(--dim); }
 .progress.failed { color: var(--bad); }

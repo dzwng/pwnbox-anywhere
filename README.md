@@ -27,6 +27,10 @@ tailnet của bạn. Mỗi PC có một công tắc: bấm trạng thái muốn 
 | PC chính | **Ubuntu** | Bật vào Ubuntu, hoặc restart từ Windows sang Ubuntu |
 | PC chính | **Off** | Tắt máy |
 | PC Kali | **On** / **Off** | Bật / tắt máy |
+| Cả hai | **Restart** | Khởi động lại và quay về đúng hệ điều hành đang chạy |
+
+Nút **Restart** chỉ hiện khi PC đang chạy. Trên PC chính đang ở Ubuntu, restart đi vòng
+qua Windows (hệ điều hành mặc định khi khởi động) rồi mới về Ubuntu, nên mất vài phút.
 
 Ngoài ra dashboard còn có:
 
@@ -38,7 +42,10 @@ Một thao tác chỉ báo xong khi máy **thật sự** ở trạng thái bạn
 đúng hệ điều hành trả lời qua SSH, hoặc chờ máy im lặng hẳn khi tắt. Hai PC độc lập
 với nhau, có thể thao tác cùng lúc.
 
-> Đổi OS và tắt máy sẽ đóng mọi thứ đang mở trên PC đó. Lưu công việc trước.
+> Đổi OS, restart và tắt máy sẽ đóng mọi thứ đang mở trên PC đó. Lưu công việc trước.
+
+Trên iPhone, mở dashboard bằng Safari rồi chọn *Chia sẻ → Thêm vào Màn hình chính*:
+nó chạy toàn màn hình với icon riêng như một app.
 
 Xem thử trên máy bạn, không cần phần cứng nào (mật khẩu `pwnbox-demo`):
 
@@ -52,8 +59,8 @@ Dashboard gọi một lệnh nhỏ trên ThinkPad. Khi cần, bạn cũng có th
 
 ```bash
 pwnbox status                      # hai PC đang làm gì
-pwnbox main windows|ubuntu|off
-pwnbox kali on|off
+pwnbox main windows|ubuntu|restart|off
+pwnbox kali on|restart|off
 pwnbox doctor                      # kiểm tra config, LAN và SSH
 ```
 
@@ -63,6 +70,8 @@ pwnbox doctor                      # kiểm tra config, LAN và SSH
 - **PC chính luôn khởi động vào Windows.** Muốn sang Ubuntu, Windows tự đặt
   "lần khởi động kế tiếp là Ubuntu" rồi restart. Chiều ngược lại Ubuntu làm tương tự.
   Thứ tự boot cố định trong BIOS không bao giờ bị sửa.
+- **Restart**: hệ điều hành đang chạy tự reboot; controller chỉ tin là đã restart khi
+  thấy nó ngừng trả lời rồi trả lời lại.
 - **Tắt máy**: hệ điều hành đang chạy tự shutdown sạch; controller chờ đến khi máy
   không còn trả lời ping trong lúc router vẫn trả lời.
 - **Trạng thái** của mỗi PC là một trong: `WINDOWS`, `UBUNTU`, `KALI` (đã xác minh
@@ -95,8 +104,8 @@ Toàn bộ từ A đến Z, theo từng máy: **[docs/setup.md](docs/setup.md)**
   (HTTPS, chỉ thiết bị trong tailnet). Đăng nhập bằng mật khẩu, mọi thao tác cần
   xác nhận và có chống CSRF.
 - ThinkPad dùng một SSH key riêng cho từng hệ điều hành. Trên Ubuntu và Kali, key đó
-  bị khoá vào đúng một chương trình chỉ biết: báo trạng thái, đọc số liệu, tắt máy
-  và (trên PC chính) restart sang Windows. Không mở được shell.
+  bị khoá vào đúng một chương trình chỉ biết: báo trạng thái, đọc số liệu, restart,
+  tắt máy và (trên PC chính) restart sang Windows. Không mở được shell.
 - Host key của từng máy được ghim; controller không dùng SSH config hay agent của bạn.
 - Một lệnh nguồn không bao giờ được gửi hai lần. Mất kết nối giữa chừng thì controller
   quan sát máy để biết kết quả, không gửi lại.

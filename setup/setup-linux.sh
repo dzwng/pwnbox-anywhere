@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Make this Linux install controllable by the ThinkPad: status, metrics, shutdown
+# Make this Linux install controllable by the ThinkPad: status, metrics, restart, shutdown
 # and, on the dual-boot PC, "reboot into Windows". Run it on Ubuntu and on Kali.
 # It never touches disks, GRUB, the firmware boot order or network settings.
 set -Eeuo pipefail
@@ -58,7 +58,7 @@ apt-get install -y "${packages[@]}"
 install -d -m 0755 /usr/local/libexec
 install -m 0755 -o root -g root "$root/setup/pwnbox-linux-control" "$helper"
 install -m 0644 -o root -g root "$root/web/metrics.py" /usr/local/libexec/pwnbox-linux-metrics.py
-allowed="$helper off"
+allowed="$helper off, $helper restart"
 if [[ -n $windows_id ]]; then
     efibootmgr | grep -i "^Boot${windows_id}[* ]" >/dev/null || { echo "Boot$windows_id is not a firmware entry; check \"sudo efibootmgr\"." >&2; exit 2; }
     install -d -m 0755 /etc/pwnbox
@@ -87,7 +87,7 @@ rmdir /etc/pwnbox 2>/dev/null || true   # kept only on the dual-boot PC
 systemctl enable --now ssh
 
 echo
-echo "Done: the controller key can now run status, metrics and shutdown on this ${ID^} install"
+echo "Done: the controller key can now run status, metrics, restart and shutdown on this ${ID^} install"
 [[ -z $windows_id ]] || echo 'and reboot it into Windows.'
 echo 'Host key fingerprint (compare it when the ThinkPad connects for the first time):'
 ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub

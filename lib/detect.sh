@@ -84,6 +84,19 @@ wait_ready() {
     fail 4 "Timed out waiting for $target; last observed state: $STATE."
 }
 
+# wait_down OS: an accepted restart is only believed once that OS stops answering.
+# Two silent probes in a row, so one dropped connection is not taken for a reboot.
+wait_down() {
+    local os=$1 deadline=$(( $(now) + SHUTDOWN_TIMEOUT )) silent=0
+    log "Waiting for $os to go down (up to ${SHUTDOWN_TIMEOUT}s)..."
+    while (( $(now) < deadline )); do
+        if probe_os "$os"; then silent=0; else silent=$((silent + 1)); fi
+        (( silent < 2 )) || return 0
+        sleep 1
+    done
+    fail 4 "Restart not verified: $os kept answering, so it may not have restarted."
+}
+
 wait_off() {
     local deadline=$(( $(now) + SHUTDOWN_TIMEOUT )) samples=0
     log "Waiting for the PC to power down (up to ${SHUTDOWN_TIMEOUT}s)..."
